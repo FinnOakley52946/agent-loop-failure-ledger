@@ -1,0 +1,19 @@
+{
+  "name": "agent-loop-failure-ledger",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --experimental-strip-types src/diagnostic_server.ts",
+    "demo": "node --experimental-strip-types scripts/report_release_failure.ts",
+    "test": "node --experimental-strip-types --test test/failure_policy.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^4.1.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}
