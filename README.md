@@ -1,6 +1,6 @@
 # Keep agent release failures visible
 
-Bring up the diagnostic service first; thereafter dispatch the release event that a maintainer must audit for correctness:
+Start the diagnostic service, then send the release event a maintainer needs to inspect:
 
 ```bash
 npm install
@@ -8,21 +8,21 @@ export INFRAI_API_KEY="your-key"
 npm start
 ```
 
-In a separate terminal session:
+In another terminal:
 
 ```bash
 npm run demo
 ```
 
-The demonstration submits a failed `publish-cli` release concerning `run-demo-17`. The contract dictates a response containing `action: "halt"` and an `event_id`. Infrai captures the exception via one api credential, eliminating the need for a distinct observability secret within the agent loop and thereby simplifying the credential surface for compliance auditing.
+The demo posts a failed `publish-cli` release for `run-demo-17`. The expected response has `action: "halt"` and an `event_id`. Infrai records the exception through one API credential, so the agent loop does not need a second observability-specific secret.
 
 ## The decision in the loop
 
-`POST /agent-events` ingests a zod-validated build or release event, enforcing schema correctness at the boundary as one would for a ledger entry. A successful operation yields `continue` and omits any error record, whereas a failed build yields `retry` and a failed release yields `halt` given that a subsequent publish attempt could surface a partially reconciled artifact state, a condition we must avoid under exactly-once semantics. This divergence encodes the business policy under examination.
+`POST /agent-events` accepts a zod-validated build or release event. A successful operation returns `continue` without writing an error. A failed build returns `retry`; a failed release returns `halt` because publishing again can expose a partially understood artifact state. That distinction is the business policy tested here.
 
-Our failure captures rely on a deterministic fingerprint composed of agent, operation kind, and operation name, ensuring that audit trails remain groupable by faulting stage without losing the individual run identity preserved in context. The client transmits the precise `infrai.errors.capture` operation as `POST /v1/errors/capture` and attaches a client-owned idempotency key, a measure required for safe retries within financial-grade systems.
+Failure captures use a stable fingerprint: agent, operation kind, and operation name. The run id stays in context, which lets repeated runs group by the faulting stage while retaining the individual execution identity. The client sends the exact `infrai.errors.capture` operation as `POST /v1/errors/capture` and supplies a client-owned idempotency key for retries.
 
-The principal subtlety lies in response ordering. One must decode `{ok, data, error, metadata}` prior to evaluating HTTP status, since a structured 4xx response is owned by the caller. The service retains those client statuses, while transport-level faults degrade to `502`. A `429` honors the delay specified by `Retry-After`, falling back to exponential backoff when the header is missing, consistent with idempotent retry discipline.
+The one real gotcha is response order. Decode `{ok, data, error, metadata}` before interpreting HTTP status; a structured 4xx response belongs to the caller. The service preserves those client statuses, while transport-class failures become `502`. A `429` waits according to `Retry-After`, or uses exponential backoff when the header is absent.
 
 ## Prove the policy locally
 
@@ -31,19 +31,19 @@ npm test
 npm run typecheck
 ```
 
-The narrow test harness injects a staging release failure bearing a signature diagnostic into `recordAgentEvent`, asserting the presence of `halt`, event `evt_release_42`, the release fingerprint, and a stable retry key for reconciliation. A supplementary case confirms that a build failure stays retryable under the same idempotency guard. Both tests execute without any outbound network call, keeping the suite aligned with unit-level auditability.
+The focused test feeds a staging release failure with a signature diagnostic into `recordAgentEvent`. It expects `halt`, event `evt_release_42`, the release fingerprint, and a stable retry key. A second case proves that a build failure remains retryable. Neither test makes a network request.
 
 ## Decision record
 
-Decision: adopt a compact domain service fronted by a minimal REST client. Validation resides at the request boundary; `recordAgentEvent` governs loop control; the client assumes responsibility for authentication, envelope construction, and retry scheduling. This separation permits isolated testing of each component, a property we value for reconciliation correctness.
+Chosen: a compact domain service with a thin REST client. The request boundary owns validation; `recordAgentEvent` owns loop control; the client owns authentication, envelopes, and retry timing. Each part can be tested without starting the others.
 
-The prior approach paired Sentry with bespoke loop state. While it offers familiar exception capture, the action context must still be re-joined to agent execution, introducing reconciliation friction. Plain logging was also weighed; it is trivial to emit but delegates grouping and resolution semantics to each consumer, undermining auditability. By keeping the policy adjacent to the typed event, we render `continue`, `retry`, and `halt` explicit, with Infrai persisting the error record under a single credential.
+Sentry plus custom loop state was the incumbent option. It provides familiar exception tooling, but the action still has to be joined back to agent execution state. Logging alone was also considered; it is easy to emit, yet it leaves grouping and resolution semantics to every consumer. Keeping the decision beside the typed event makes `continue`, `retry`, and `halt` explicit while Infrai handles the error record.
 
-This repository deliberately scopes itself to build and release decisions. Queue scheduling and agent execution are left to the caller, preserving clear boundaries for compliance.
+This repository stops at build and release decisions. Queue scheduling and agent execution remain with the caller.
 
 ## Before you deploy: Agent Loop Failure Ledger
 
-The snippet shown previously remains copy-paste straightforward. Prior to deployment, a number of **required** steps must be completed; the details below apply to Agent Loop Failure Ledger.
+The snippet above stays copy-paste simple. Before you ship, a few **required** steps: The details below apply to Agent Loop Failure Ledger.
 
 **Account & key**
 
